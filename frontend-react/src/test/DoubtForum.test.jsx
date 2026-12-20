@@ -1,4 +1,4 @@
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { MemoryRouter } from 'react-router-dom';
 import DoubtForum from '../pages/DoubtForum';
@@ -82,7 +82,7 @@ describe('DoubtForum Component', () => {
     vi.clearAllMocks();
 
     authContext.useAuth.mockReturnValue({
-      user: mockUser,
+      currentUser: mockUser,
       markForumVisited: vi.fn(),
     });
 
@@ -141,6 +141,58 @@ describe('DoubtForum Component', () => {
         <DoubtForum />
       </MemoryRouter>,
     );
+
+  const openAnswerForm = (mutateAsync) => {
+    doubtHooks.useAddAnswer.mockReturnValue({ mutateAsync, isPending: false });
+    renderComponent();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Answer' })[0]);
+    return {
+      input: screen.getByPlaceholderText('Write your answer...'),
+      submit: screen.getByRole('button', { name: 'Post Answer' }),
+    };
+  };
+
+  it.each(['a', '  abcd  ', 'abc🙂'])('keeps a short answer "%s" without posting', (draft) => {
+    const post = vi.fn();
+    const { input, submit } = openAnswerForm(post);
+    fireEvent.change(input, { target: { value: draft } });
+    fireEvent.click(submit);
+
+    expect(post).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Answer must be at least 5 characters');
+    expect(input).toHaveValue(draft);
+  });
+
+  it.each([
+    [{ response: { data: { error: 'Validation failed', details: [{ message: 'Invalid answer' }] } } }, 'Invalid answer'],
+    [{ response: { data: { error: 'Doubt not found' } } }, 'Doubt not found'],
+    [new Error('Network Error'), 'Network Error'],
+  ])('preserves the draft on failure and clears it after a successful retry (%s)', async (failure, message) => {
+    const post = vi.fn().mockRejectedValueOnce(failure).mockResolvedValueOnce({});
+    const { input, submit } = openAnswerForm(post);
+    const draft = '  hello  ';
+    fireEvent.change(input, { target: { value: draft } });
+    fireEvent.click(submit);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(input).toHaveValue(draft);
+    fireEvent.click(submit);
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(post).toHaveBeenLastCalledWith({ doubtId: 'doubt-1', content: 'hello' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('keeps edits made while an answer is posting', async () => {
+    let finish;
+    const post = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+    const { input, submit } = openAnswerForm(post);
+    fireEvent.change(input, { target: { value: 'First answer' } });
+    fireEvent.click(submit);
+    fireEvent.change(input, { target: { value: 'New draft' } });
+    await act(async () => { finish(); });
+    expect(input).toHaveValue('New draft');
+  });
 
   it('renders forum header, filter tags, and doubt feed cards', () => {
     renderComponent();

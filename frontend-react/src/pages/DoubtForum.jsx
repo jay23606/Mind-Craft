@@ -210,6 +210,14 @@ const DoubtImageGrid = ({ images = [], onImageOpen }) => {
   );
 };
 
+const submissionError = (err, fallback) => {
+  const data = err?.response?.data;
+  const details = Array.isArray(data?.details)
+    ? data.details.map((d) => d.message).filter(Boolean).join(' ')
+    : '';
+  return details || data?.message || data?.error || err?.message || fallback;
+};
+
 // ── Add Doubt Modal ───────────────────────────────────────────────────
 const AddDoubtModal = ({ onClose, onSubmit, loading }) => {
   const [title, setTitle] = useState('');
@@ -394,11 +402,7 @@ const AddDoubtModal = ({ onClose, onSubmit, loading }) => {
     try {
       await onSubmit({ title: trimmedTitle, content: trimmedContent, tag, images: images.map(img => img.file) });
     } catch (err) {
-      const data = err?.response?.data;
-      const detailMessages = Array.isArray(data?.details)
-        ? data.details.map((d) => d.message).filter(Boolean).join(' ')
-        : '';
-      setError(detailMessages || data?.message || data?.error || err?.message || 'Failed to post doubt. Please try again.');
+      setError(submissionError(err, 'Failed to post doubt. Please try again.'));
     }
   };
 
@@ -614,9 +618,18 @@ const AnswerDoubtModal = ({ post, onClose, onSubmit, onAcceptAnswer, loading, is
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    if (!content.trim()) { setError('Please enter an answer.'); return; }
-    await onSubmit(post.id, content.trim());
-    setContent('');
+    const answer = content.trim();
+    if (!answer) { setError('Please enter an answer.'); return; }
+    if (Array.from(answer).length < 5) {
+      setError('Answer must be at least 5 characters');
+      return;
+    }
+    try {
+      await onSubmit(post.id, answer);
+      setContent((draft) => draft === content ? '' : draft);
+    } catch (err) {
+      setError(submissionError(err, 'Failed to post answer. Please try again.'));
+    }
   };
 
   return (
@@ -720,7 +733,7 @@ const AnswerDoubtModal = ({ post, onClose, onSubmit, onAcceptAnswer, loading, is
                 rows={2}
                 className="w-full px-4 py-3 rounded-xl bg-gray-50 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-900 dark:text-white placeholder-gray-400 focus:outline-none focus:border-[#7C3AED] focus:ring-1 focus:ring-[#7C3AED] resize-none text-sm"
               />
-              {error && <div className="text-red-500 text-xs px-1">{error}</div>}
+              {error && <div role="alert" className="text-red-500 text-xs px-1">{error}</div>}
               <button
                 type="submit"
                 disabled={loading}
@@ -885,13 +898,8 @@ const DoubtForum = () => {
     }
   };
 
-  const handleAnswerDoubt = async (postId, content) => {
-    try {
-      await addAnswer.mutateAsync({ doubtId: postId, content });
-    } catch (err) {
-      console.error('Failed to post answer:', err);
-    }
-  };
+  const handleAnswerDoubt = (postId, content) =>
+    addAnswer.mutateAsync({ doubtId: postId, content });
 
   const handleAcceptAnswer = async (doubtId, answerId) => {
     try {
